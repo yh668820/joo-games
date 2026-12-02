@@ -199,7 +199,7 @@ html, body { min-height: 100vh; background: transparent; color: var(--text-light
       <button class="btn btn-spin" id="spinBtn">SPIN</button>
     </div>
 
-    <div class="footer">𝑱𝑶𝑶 𝑩𝑶𝑻 — Fruit Bonanza Slot Engine</div>
+    <div class="footer">YATO BOT MD — Fruit Bonanza Slot Engine</div>
   </div>
 </main>
 
@@ -238,10 +238,71 @@ html, body { min-height: 100vh; background: transparent; color: var(--text-light
     return symbols[Math.floor(Math.random() * symbols.length)];
   }
 
-  function updateReels() {
-    let grid = [];
-    for(let i=0; i<3; i++) {
-      let col = [getRandomSymbol(), getRandomSymbol(), getRandomSymbol()];
-      grid.push(col);
-      const reelEl = document.getElementById('r' + i);
-      reelEl.innerHTML = `<span class="symbol">${col[0]}</span><span class="symbol">${col[1]}</span><span class="symbol">${col[2]}</span>\
+  function setReels(grid) {
+    for (let i = 0; i < 3; i++) {
+      const c = grid[i];
+      document.getElementById('r' + i).innerHTML =
+        '<span class="symbol">' + c[0] + '</span><span class="symbol">' + c[1] + '</span><span class="symbol">' + c[2] + '</span>';
+    }
+  }
+  function randGrid() {
+    const g = [];
+    for (let i = 0; i < 3; i++) g.push([getRandomSymbol(), getRandomSymbol(), getRandomSymbol()]);
+    return g;
+  }
+  function render() {
+    creditsEl.textContent = credits;
+    betEl.textContent = bet;
+    bestWinEl.textContent = bestWin;
+  }
+
+  betBtn.onclick = () => {
+    if (isSpinning) return;
+    bet = bet >= 50 ? 10 : bet + 10;
+    if (bet > credits) bet = Math.max(10, credits);
+    playAudio(500);
+    render();
+  };
+
+  spinBtn.onclick = () => {
+    if (isSpinning) return;
+    if (credits < 10) {
+      credits = 500; bet = 10;
+      infoBar.textContent = 'RELOADED 500 CREDITS';
+      render();
+      return;
+    }
+    if (bet > credits) bet = credits;
+    isSpinning = true;
+    credits -= bet;
+    render();
+    infoBar.textContent = 'SPINNING...';
+    let n = 0;
+    const t = setInterval(() => {
+      setReels(randGrid());
+      playAudio(300 + n * 20, 0.05);
+      if (++n >= 12) {
+        clearInterval(t);
+        const g = randGrid();
+        setReels(g);
+        const a = g[0][1], b = g[1][1], c = g[2][1];
+        let win = 0;
+        if (a === b && b === c) win = bet * (a === '7️⃣' ? 50 : a === '💎' ? 20 : 8);
+        else if (a === b || b === c || a === c) win = bet * 2;
+        if (win > 0) {
+          credits += win;
+          if (win > bestWin) bestWin = win;
+          infoBar.textContent = (win >= bet * 8 ? 'JACKPOT! +' : 'WIN! +') + win;
+          playAudio(880, 0.3);
+        } else {
+          infoBar.textContent = 'TRY AGAIN';
+        }
+        isSpinning = false;
+        render();
+      }
+    }, 80);
+  };
+
+  render();
+})();
+</script>
