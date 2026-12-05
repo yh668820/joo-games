@@ -238,6 +238,22 @@ html, body {
   font-family: var(--font);
 }
 
+.card { position: relative; }
+
+.mp-reacts { display: none; gap: 6px; margin-top: 10px; }
+.mp-reacts.on { display: flex; }
+.mp-react { flex: 1; font-size: 20px; line-height: 1; padding: 8px 0; border-radius: 10px; border: 1px solid var(--line); background: var(--cell); cursor: pointer; font-family: var(--font); }
+.mp-react:active { transform: scale(0.92); }
+
+.mp-floats { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: 20px; z-index: 5; }
+.mp-float { position: absolute; font-size: 34px; animation: mpfloat 1.7s ease-out forwards; }
+
+@keyframes mpfloat {
+  0% { opacity: 0; transform: translateY(0) scale(0.5); }
+  15% { opacity: 1; transform: translateY(-14px) scale(1.2); }
+  100% { opacity: 0; transform: translateY(-170px) scale(1); }
+}
+
 .footer {
   text-align: center;
   margin-top: 14px;
@@ -301,6 +317,16 @@ html, body {
         <button class="mp-btn" id="mpClose">اقفل</button>
       </div>
     </div>
+
+    <div class="mp-reacts" id="mpReacts">
+      <button class="mp-react" data-e="😂">😂</button>
+      <button class="mp-react" data-e="😮">😮</button>
+      <button class="mp-react" data-e="🔥">🔥</button>
+      <button class="mp-react" data-e="👏">👏</button>
+      <button class="mp-react" data-e="😡">😡</button>
+      <button class="mp-react" data-e="❤️">❤️</button>
+    </div>
+    <div class="mp-floats" id="mpFloats"></div>
 
     <div class="footer">𝑱𝑶𝑶 𝑩𝑶𝑻 — Playable Smart Engine</div>
   </div>
@@ -497,7 +523,8 @@ html, body {
   // ================= multiplayer (invite a friend) =================
   /*MP-START*/
   function createPeer(o) {
-    var sid = o.sid, isHost = !!o.isHost, send = o.send, onChange = o.onChange;
+    var sid = o.sid, isHost = !!o.isHost, send = o.send, onChange = o.onChange, onReact = o.onReact;
+    var REACT = ['\uD83D\uDE02', '\uD83D\uDE2E', '\uD83D\uDD25', '\uD83D\uDC4F', '\uD83D\uDE21', '\u2764\uFE0F'];
     var LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
     var me = isHost ? 'X' : 'O';
     function winnerOf(b) {
@@ -527,6 +554,7 @@ html, body {
     function doReset() { st = fresh(st.sc); st.started = true; }
     function receive(m) {
       if (!m || m.sid === sid) return;
+      if (m.k === 'react') { if (onReact && REACT.indexOf(m.e) >= 0) onReact(m.e); return; }
       if (isHost) {
         if (m.k === 'hello') {
           if (!st.started) { st = fresh(st.sc); st.started = true; }
@@ -550,6 +578,7 @@ html, body {
       },
       reset: function () { if (isHost) { doReset(); send({ k: 'state', st: pub() }); emit({}); } else send({ k: 'reset' }); },
       bye: function () { send({ k: 'bye' }); },
+      react: function (e) { if (REACT.indexOf(e) >= 0) send({ k: 'react', e: e }); },
       receive: receive
     };
   }
@@ -618,6 +647,35 @@ html, body {
     scoreTitles[2].textContent = '⭕ ' + (mine === 'O' ? 'أنت' : 'صاحبك') + ' (O)';
   }
 
+  var reactsEl = document.getElementById('mpReacts');
+  var floatsEl = document.getElementById('mpFloats');
+  var REACT_OK = ['\uD83D\uDE02', '\uD83D\uDE2E', '\uD83D\uDD25', '\uD83D\uDC4F', '\uD83D\uDE21', '\u2764\uFE0F'];
+  var lastReact = 0;
+
+  function mpFloat(e) {
+    if (!floatsEl || REACT_OK.indexOf(e) < 0) return;
+    var d = document.createElement('div');
+    d.className = 'mp-float';
+    d.textContent = e;
+    d.style.left = (10 + Math.random() * 70).toFixed(0) + '%';
+    d.style.bottom = (28 + Math.random() * 24).toFixed(0) + '%';
+    floatsEl.appendChild(d);
+    setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 1800);
+  }
+
+  function mpReact(e) {
+    if (!mpActive || !peer) return;
+    var t = Date.now(); if (t - lastReact < 250) return; lastReact = t;
+    mpFloat(e);
+    try { peer.react(e); } catch (err) {}
+  }
+
+  if (reactsEl) {
+    Array.prototype.forEach.call(reactsEl.querySelectorAll('.mp-react'), function (b) {
+      b.onclick = function () { mpReact(b.getAttribute('data-e')); };
+    });
+  }
+
   function mpRender(info) {
     var st = info.st, mine = info.me;
     board = st.b.slice();
@@ -645,7 +703,8 @@ html, body {
     codeEl.textContent = code.toUpperCase();
     linkEl.value = mpLink(code);
     mpNote(host ? 'ابعت اللينك لصاحبك، أول ما يفتحه هتبدأوا.' : 'بندخل الماتش…');
-    peer = createPeer({ sid: SID, isHost: host, send: mpSend, onChange: mpRender });
+    peer = createPeer({ sid: SID, isHost: host, send: mpSend, onChange: mpRender, onReact: mpFloat });
+    if (reactsEl) reactsEl.classList.add('on');
     mpListen();
     mpRender({ me: peer.me, st: peer.state() });
     if (!host) {
@@ -665,6 +724,7 @@ html, body {
     if (wsRetry) { clearTimeout(wsRetry); wsRetry = null; }
     if (mpWs) { try { mpWs.close(); } catch (e) {} mpWs = null; }
     peer = null; roomCode = '';
+    if (reactsEl) reactsEl.classList.remove('on');
     inviteEl.style.display = 'none';
     startBtnEl.style.display = 'block';
     startBtnEl.disabled = false;
