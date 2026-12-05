@@ -588,7 +588,7 @@ html, body {
         }
         if (m.k === 'move') { apply(m.i, 'O'); send({ k: 'state', st: pub() }); emit({ moved: 'O' }); return; }
         if (m.k === 'reset') { doReset(); send({ k: 'state', st: pub() }); emit({}); return; }
-        if (m.k === 'bye') { st.left = true; st.started = false; emit({ left: true }); return; }
+        if (m.k === 'bye') { st.left = true; emit({ left: true }); return; }
       } else {
         if (m.k === 'state') { adopt(m.st); emit({ joined: true }); return; }
         if (m.k === 'bye') { st.left = true; emit({ left: true }); return; }
