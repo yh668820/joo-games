@@ -163,6 +163,81 @@ html, body {
   cursor: pointer;
 }
 
+.mp-panel {
+  display: none;
+  margin-top: 10px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 10px;
+  direction: rtl;
+  text-align: right;
+}
+
+.mp-panel.open { display: block; }
+
+.mp-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mp-btn {
+  flex: 1;
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 8px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: var(--font);
+  background: var(--cell);
+  color: var(--text);
+}
+
+.mp-btn.primary { background: var(--accent); color: #071b16; }
+.mp-btn:disabled { opacity: .45; cursor: default; }
+
+.mp-note {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.mp-code {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  text-align: center;
+  color: var(--accent);
+  margin: 6px 0;
+}
+
+.mp-link {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: #0d1418;
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 7px 8px;
+  font-size: 11px;
+  direction: ltr;
+  text-align: left;
+}
+
+.invite-btn {
+  width: 100%;
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 700;
+  border-radius: 12px;
+  padding: 11px 0;
+  margin-top: 8px;
+  cursor: pointer;
+  font-family: var(--font);
+}
+
 .footer {
   text-align: center;
   margin-top: 14px;
@@ -208,6 +283,24 @@ html, body {
     </div>
 
     <button class="restart-btn" id="restart">🔄 إعادة اللعب</button>
+
+    <button class="invite-btn" id="inviteBtn">🎮 العب مع صاحبك</button>
+
+    <div class="mp-panel" id="mpPanel">
+      <div class="mp-note" id="mpNote">اعمل دعوة وابعت اللينك لصاحبك، وأول ما يدخل هتبدأوا ماتش بينكم.</div>
+      <div id="mpInvite" style="display:none">
+        <div class="mp-code" id="mpCode">------</div>
+        <input class="mp-link" id="mpLink" readonly>
+        <div class="mp-row">
+          <button class="mp-btn primary" id="mpCopy">📋 انسخ اللينك</button>
+          <button class="mp-btn" id="mpShare">واتساب</button>
+        </div>
+      </div>
+      <div class="mp-row">
+        <button class="mp-btn primary" id="mpStart">اعمل دعوة</button>
+        <button class="mp-btn" id="mpClose">اقفل</button>
+      </div>
+    </div>
 
     <div class="footer">𝑱𝑶𝑶 𝑩𝑶𝑻 — Playable Smart Engine</div>
   </div>
@@ -268,6 +361,7 @@ html, body {
 
   function handleCellClick(e) {
     const idx = e.target.dataset.i;
+    if (mpActive && peer) { peer.move(Number(idx)); return; }
     if (board[idx] !== '' || !isGameActive || currentPlayer !== human) return;
 
     makeMove(idx, human);
@@ -389,6 +483,7 @@ html, body {
   }
 
   function resetGame() {
+    if (mpActive && peer) { peer.reset(); return; }
     board = ['', '', '', '', '', '', '', '', ''];
     currentPlayer = human;
     isGameActive = true;
@@ -398,6 +493,211 @@ html, body {
       cell.className = 'cell';
     });
   }
+
+  // ================= multiplayer (invite a friend) =================
+  /*MP-START*/
+  function createPeer(o) {
+    var sid = o.sid, isHost = !!o.isHost, send = o.send, onChange = o.onChange;
+    var LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+    var me = isHost ? 'X' : 'O';
+    function winnerOf(b) {
+      for (var i = 0; i < LINES.length; i++) { var l = LINES[i]; if (b[l[0]] && b[l[0]] === b[l[1]] && b[l[0]] === b[l[2]]) return b[l[0]]; }
+      return b.every(function (c) { return !!c; }) ? 'draw' : null;
+    }
+    function fresh(sc) { return { b: ['','','','','','','','',''], turn: 'X', over: false, winner: null, started: false, left: false, sc: sc || { X: 0, O: 0, d: 0 } }; }
+    var st = fresh(null);
+    function pub() { return { b: st.b.slice(), turn: st.turn, over: st.over, winner: st.winner, started: st.started, sc: { X: st.sc.X, O: st.sc.O, d: st.sc.d } }; }
+    function emit(extra) { var info = { me: me, st: st }; if (extra) for (var k in extra) info[k] = extra[k]; onChange(info); }
+    function apply(i, p) {
+      if (st.over || !st.started || st.turn !== p) return false;
+      if (!(i >= 0 && i <= 8) || st.b[i]) return false;
+      st.b[i] = p;
+      var w = winnerOf(st.b);
+      if (w === 'X' || w === 'O') { st.over = true; st.winner = w; st.sc[w] = (st.sc[w] || 0) + 1; }
+      else if (w === 'draw') { st.over = true; st.winner = 'draw'; st.sc.d = (st.sc.d || 0) + 1; }
+      else st.turn = p === 'X' ? 'O' : 'X';
+      return true;
+    }
+    function adopt(s) {
+      if (!s || !s.b || s.b.length !== 9) return;
+      st.b = s.b.slice(); st.turn = s.turn; st.over = !!s.over; st.winner = s.winner || null;
+      st.started = !!s.started; st.left = false;
+      st.sc = { X: (s.sc && s.sc.X) || 0, O: (s.sc && s.sc.O) || 0, d: (s.sc && s.sc.d) || 0 };
+    }
+    function doReset() { st = fresh(st.sc); st.started = true; }
+    function receive(m) {
+      if (!m || m.sid === sid) return;
+      if (isHost) {
+        if (m.k === 'hello') {
+          if (!st.started) { st = fresh(st.sc); st.started = true; }
+          st.left = false; send({ k: 'state', st: pub() }); emit({ joined: true }); return;
+        }
+        if (m.k === 'move') { apply(m.i, 'O'); send({ k: 'state', st: pub() }); emit({ moved: 'O' }); return; }
+        if (m.k === 'reset') { doReset(); send({ k: 'state', st: pub() }); emit({}); return; }
+        if (m.k === 'bye') { st.left = true; st.started = false; emit({ left: true }); return; }
+      } else {
+        if (m.k === 'state') { adopt(m.st); emit({ joined: true }); return; }
+        if (m.k === 'bye') { st.left = true; emit({ left: true }); return; }
+      }
+    }
+    return {
+      me: me,
+      state: function () { return st; },
+      hello: function () { send({ k: 'hello' }); },
+      move: function (i) {
+        if (isHost) { if (apply(i, 'X')) { send({ k: 'state', st: pub() }); emit({ moved: 'X' }); } }
+        else if (st.started && !st.over) send({ k: 'move', i: i });
+      },
+      reset: function () { if (isHost) { doReset(); send({ k: 'state', st: pub() }); emit({}); } else send({ k: 'reset' }); },
+      bye: function () { send({ k: 'bye' }); },
+      receive: receive
+    };
+  }
+  /*MP-END*/
+
+  var SID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  var peer = null, mpWs = null, roomCode = '', mpActive = false, mpIsHost = false, helloTimer = null, wsRetry = null;
+  var panelEl = document.getElementById('mpPanel');
+  var inviteEl = document.getElementById('mpInvite');
+  var noteEl = document.getElementById('mpNote');
+  var inviteBtnEl = document.getElementById('inviteBtn');
+  var startBtnEl = document.getElementById('mpStart');
+  var closeBtnEl = document.getElementById('mpClose');
+  var codeEl = document.getElementById('mpCode');
+  var linkEl = document.getElementById('mpLink');
+  var scoreTitles = document.querySelectorAll('.score-title');
+  var scoreTitlesOrig = Array.prototype.map.call(scoreTitles, function (el) { return el.textContent; });
+
+  function mpNote(t) { noteEl.textContent = t; }
+  function mpTopic(code) { return 'jooxo-' + code; }
+  function mpLink(code) { return location.origin + location.pathname + '?r=' + code; }
+  function newCode() {
+    var a = 'abcdefghjkmnpqrstuvwxyz23456789', s = '';
+    var buf = new Uint32Array(6);
+    (window.crypto || window.msCrypto).getRandomValues(buf);
+    for (var i = 0; i < 6; i++) s += a[buf[i] % a.length];
+    return s;
+  }
+
+  function mpSend(m) {
+    var body = JSON.stringify(Object.assign({ sid: SID }, m));
+    var url = 'https://ntfy.sh/' + mpTopic(roomCode) + '?cache=no';
+    var tries = 0;
+    function go() {
+      fetch(url, { method: 'POST', body: body }).then(function (r) {
+        if (r.status === 429 && tries < 4) { tries++; setTimeout(go, 5500); }        // السيرفر العام بيحدد عدد الرسائل، بنستنى ونعيد
+        else if (!r.ok) mpNote('السيرفر رفض الرسالة 😕 جرّب تاني');
+      }).catch(function () {
+        if (tries < 2) { tries++; setTimeout(go, 2000); }
+        else mpNote('النت قطع… اتأكد وجرّب تاني');
+      });
+    }
+    go();
+  }
+
+  function mpListen() {
+    if (!mpActive) return;
+    try { mpWs = new WebSocket('wss://ntfy.sh/' + mpTopic(roomCode) + '/ws'); } catch (e) { return; }
+    mpWs.onmessage = function (ev) {
+      var d = null, m = null;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (!d || d.event !== 'message' || !d.message) return;
+      try { m = JSON.parse(d.message); } catch (e) { return; }
+      if (peer) peer.receive(m);
+    };
+    mpWs.onopen = function () { if (!mpIsHost && peer && peer.state().started) peer.hello(); };
+    mpWs.onclose = function () {
+      if (!mpActive) return;
+      wsRetry = setTimeout(function () { if (mpActive) mpListen(); }, 1500);
+    };
+  }
+
+  function mpScoreLabels(mine) {
+    scoreTitles[0].textContent = '❌ ' + (mine === 'X' ? 'أنت' : 'صاحبك') + ' (X)';
+    scoreTitles[1].textContent = '🤝 تعادل';
+    scoreTitles[2].textContent = '⭕ ' + (mine === 'O' ? 'أنت' : 'صاحبك') + ' (O)';
+  }
+
+  function mpRender(info) {
+    var st = info.st, mine = info.me;
+    board = st.b.slice();
+    cells.forEach(function (c, i) { c.textContent = st.b[i] || ''; c.className = 'cell' + (st.b[i] ? ' ' + st.b[i].toLowerCase() : ''); });
+    scoreXEl.textContent = st.sc.X; scoreOEl.textContent = st.sc.O; scoreDrawEl.textContent = st.sc.d;
+    mpScoreLabels(mine);
+    if (st.left) statusEl.textContent = 'صاحبك خرج من الماتش 😕 اقفل وابعتله دعوة تانية';
+    else if (!st.started) statusEl.textContent = mpIsHost ? 'مستني صاحبك يدخل… ابعتله اللينك' : 'بندخل الماتش… استنى لحظة';
+    else if (st.over) {
+      if (st.winner === 'draw') { statusEl.textContent = '🤝 تعادل!'; playSound('win'); }
+      else if (st.winner === mine) { statusEl.textContent = '🎉 كسبت الماتش! برافو'; playSound('win'); }
+      else { statusEl.textContent = '😅 صاحبك كسب الماتش'; playSound('lose'); }
+    } else statusEl.textContent = st.turn === mine ? 'دورك (' + mine + ')' : 'دور صاحبك… استنى';
+    if (st.started && !st.left) mpNote(st.over ? 'خلص الماتش — اضغط «إعادة اللعب» عشان تلعبوا تاني.' : 'الماتش شغال — انت ' + mine + '. اكتب في الخانات وقت دورك.');
+    else if (st.left) mpNote('صاحبك مش موجود. اقفل وابعتله دعوة تانية.');
+  }
+
+  function mpOpen(code, host) {
+    mpActive = true; mpIsHost = host; roomCode = code;
+    inviteEl.style.display = host ? 'block' : 'none';
+    startBtnEl.style.display = host ? 'block' : 'none';
+    startBtnEl.disabled = true;
+    startBtnEl.textContent = 'الدعوة شغالة';
+    panelEl.classList.add('open');
+    codeEl.textContent = code.toUpperCase();
+    linkEl.value = mpLink(code);
+    mpNote(host ? 'ابعت اللينك لصاحبك، أول ما يفتحه هتبدأوا.' : 'بندخل الماتش…');
+    peer = createPeer({ sid: SID, isHost: host, send: mpSend, onChange: mpRender });
+    mpListen();
+    mpRender({ me: peer.me, st: peer.state() });
+    if (!host) {
+      peer.hello();
+      helloTimer = setInterval(function () {
+        if (!peer || peer.state().started) { clearInterval(helloTimer); helloTimer = null; return; }
+        peer.hello();
+      }, 3000);
+      setTimeout(function () { if (helloTimer) { clearInterval(helloTimer); helloTimer = null; } }, 21000);
+    }
+  }
+
+  function mpClose() {
+    if (peer && mpActive) peer.bye();
+    mpActive = false;
+    if (helloTimer) { clearInterval(helloTimer); helloTimer = null; }
+    if (wsRetry) { clearTimeout(wsRetry); wsRetry = null; }
+    if (mpWs) { try { mpWs.close(); } catch (e) {} mpWs = null; }
+    peer = null; roomCode = '';
+    inviteEl.style.display = 'none';
+    startBtnEl.style.display = 'block';
+    startBtnEl.disabled = false;
+    startBtnEl.textContent = 'اعمل دعوة';
+    mpNote('اعمل دعوة وابعت اللينك لصاحبك، وأول ما يدخل هتبدأوا ماتش بينكم.');
+    scoreTitles.forEach(function (el, i) { el.textContent = scoreTitlesOrig[i]; });
+    resetGame();
+  }
+
+  inviteBtnEl.onclick = function () { panelEl.classList.toggle('open'); };
+  startBtnEl.onclick = function () { if (!mpActive) mpOpen(newCode(), true); };
+  closeBtnEl.onclick = function () { mpClose(); panelEl.classList.remove('open'); };
+  document.getElementById('mpCopy').onclick = function () {
+    var v = linkEl.value;
+    var done = function () { mpNote('اتنسخ ✅ ابعت اللينك لصاحبك'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(done, function () { linkEl.select(); done(); });
+    else { linkEl.select(); try { document.execCommand('copy'); } catch (e) {} done(); }
+  };
+  document.getElementById('mpShare').onclick = function () {
+    var txt = 'تعالى نلعب إكس أو مع بعض 👇\n' + linkEl.value;
+    window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank');
+  };
+
+  window.addEventListener('pagehide', function () {
+    if (mpActive && peer) { try { navigator.sendBeacon('https://ntfy.sh/' + mpTopic(roomCode) + '?cache=no', JSON.stringify({ sid: SID, k: 'bye' })); } catch (e) {} }
+  });
+
+  (function mpBoot() {
+    var m = /[?&]r=([a-z0-9]{4,12})/i.exec(location.search || '');
+    if (m) mpOpen(m[1].toLowerCase(), false);
+    else if (location.hash === '#mp') panelEl.classList.add('open');
+  })();
+  // ================= end multiplayer =================
 
   cells.forEach(cell => cell.addEventListener('click', handleCellClick));
   restartBtn.onclick = resetGame;
