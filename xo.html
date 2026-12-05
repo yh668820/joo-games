@@ -254,6 +254,18 @@ html, body {
   100% { opacity: 0; transform: translateY(-170px) scale(1); }
 }
 
+.mp-chat { display: none; margin-top: 10px; }
+.mp-chat.on { display: block; }
+.mp-chat-log { max-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.mp-chat-log:empty { display: none; }
+.mp-msg { max-width: 82%; padding: 6px 10px; border-radius: 12px; font-size: 14px; line-height: 1.45; background: var(--cell); border: 1px solid var(--line); color: var(--text); word-wrap: break-word; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.mp-msg.them { align-self: flex-start; }
+.mp-msg.me { align-self: flex-end; background: #0f5f4c; border-color: #0f5f4c; }
+.mp-chat-row { display: flex; gap: 6px; }
+.mp-chat-in { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--cell); color: var(--text); font-family: var(--font); font-size: 14px; }
+.mp-chat-in::placeholder { color: var(--muted); }
+.mp-chat-send { padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--accent); color: #06231c; font-family: var(--font); font-size: 14px; font-weight: 700; cursor: pointer; }
+
 .footer {
   text-align: center;
   margin-top: 14px;
@@ -298,7 +310,23 @@ html, body {
       <div class="cell" data-i="8"></div>
     </div>
 
-    <button class="restart-btn" id="restart">🔄 إعادة اللعب</button>
+    <div class="mp-reacts" id="mpReacts">
+      <button class="mp-react" data-e="😂">😂</button>
+      <button class="mp-react" data-e="😮">😮</button>
+      <button class="mp-react" data-e="🔥">🔥</button>
+      <button class="mp-react" data-e="👏">👏</button>
+      <button class="mp-react" data-e="😡">😡</button>
+      <button class="mp-react" data-e="❤️">❤️</button>
+    </div>
+    <div class="mp-floats" id="mpFloats"></div>
+    <div class="mp-chat" id="mpChat">
+      <div class="mp-chat-log" id="mpChatLog" aria-live="polite"></div>
+      <form class="mp-chat-row" id="mpChatForm" autocomplete="off">
+        <input class="mp-chat-in" id="mpChatIn" type="text" maxlength="120" dir="auto" placeholder="اكتب رسالة…">
+        <button class="mp-chat-send" id="mpChatSend" type="submit">إرسال</button>
+      </form>
+    </div>
+
 
     <button class="invite-btn" id="inviteBtn">🎮 العب مع صاحبك</button>
 
@@ -318,15 +346,7 @@ html, body {
       </div>
     </div>
 
-    <div class="mp-reacts" id="mpReacts">
-      <button class="mp-react" data-e="😂">😂</button>
-      <button class="mp-react" data-e="😮">😮</button>
-      <button class="mp-react" data-e="🔥">🔥</button>
-      <button class="mp-react" data-e="👏">👏</button>
-      <button class="mp-react" data-e="😡">😡</button>
-      <button class="mp-react" data-e="❤️">❤️</button>
-    </div>
-    <div class="mp-floats" id="mpFloats"></div>
+    <button class="restart-btn" id="restart">🔄 إعادة اللعب</button>
 
     <div class="footer">𝑱𝑶𝑶 𝑩𝑶𝑻 — Playable Smart Engine</div>
   </div>
@@ -523,7 +543,8 @@ html, body {
   // ================= multiplayer (invite a friend) =================
   /*MP-START*/
   function createPeer(o) {
-    var sid = o.sid, isHost = !!o.isHost, send = o.send, onChange = o.onChange, onReact = o.onReact;
+    var sid = o.sid, isHost = !!o.isHost, send = o.send, onChange = o.onChange, onReact = o.onReact, onChat = o.onChat;
+    var CHAT_MAX = 120;
     var REACT = ['\uD83D\uDE02', '\uD83D\uDE2E', '\uD83D\uDD25', '\uD83D\uDC4F', '\uD83D\uDE21', '\u2764\uFE0F'];
     var LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
     var me = isHost ? 'X' : 'O';
@@ -555,6 +576,11 @@ html, body {
     function receive(m) {
       if (!m || m.sid === sid) return;
       if (m.k === 'react') { if (onReact && REACT.indexOf(m.e) >= 0) onReact(m.e); return; }
+      if (m.k === 'chat') {
+        var t = String(m.m == null ? '' : m.m).replace(/[\r\n\t]+/g, ' ').trim().slice(0, CHAT_MAX);
+        if (t && onChat) onChat(t);
+        return;
+      }
       if (isHost) {
         if (m.k === 'hello') {
           if (!st.started) { st = fresh(st.sc); st.started = true; }
@@ -579,7 +605,65 @@ html, body {
       reset: function () { if (isHost) { doReset(); send({ k: 'state', st: pub() }); emit({}); } else send({ k: 'reset' }); },
       bye: function () { send({ k: 'bye' }); },
       react: function (e) { if (REACT.indexOf(e) >= 0) send({ k: 'react', e: e }); },
+      chat: function (t) {
+        var x = String(t == null ? '' : t).replace(/[\r\n\t]+/g, ' ').trim().slice(0, CHAT_MAX);
+        if (!x) return false;
+        send({ k: 'chat', m: x });
+        return true;
+      },
       receive: receive
+    };
+  }
+
+  function createCrypto(keyB64) {
+    var enc = new TextEncoder(), dec = new TextDecoder();
+    function b64u(u8) {
+      var s = '';
+      for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+      return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+    function unb64u(t) {
+      t = String(t || '').replace(/-/g, '+').replace(/_/g, '/');
+      while (t.length % 4) t += '=';
+      var s = atob(t), u8 = new Uint8Array(s.length);
+      for (var i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i);
+      return u8;
+    }
+    var keyP = null;
+    if (keyB64) {
+      try {
+        var raw = unb64u(keyB64);
+        if (raw.length === 32) keyP = crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+      } catch (e) { keyP = null; }
+    }
+    return {
+      hasKey: function () { return !!keyP; },
+      newKey: function () {
+        var raw = crypto.getRandomValues(new Uint8Array(32));
+        keyP = crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+        return b64u(raw);
+      },
+      encrypt: function (obj) {
+        if (!keyP) return Promise.reject(new Error('no key'));
+        return keyP.then(function (k) {
+          var iv = crypto.getRandomValues(new Uint8Array(12));
+          return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, k, enc.encode(JSON.stringify(obj))).then(function (ct) {
+            return JSON.stringify({ e: 1, n: b64u(iv), c: b64u(new Uint8Array(ct)) });
+          });
+        });
+      },
+      decrypt: function (body) {
+        if (!keyP) return Promise.resolve(null);
+        return keyP.then(function (k) {
+          var o = null;
+          try { o = JSON.parse(body); } catch (e) { return null; }
+          if (!o || o.e !== 1 || typeof o.n !== 'string' || typeof o.c !== 'string') return null;
+          var iv = unb64u(o.n), ct = unb64u(o.c);
+          return crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv }, k, ct).then(function (pt) {
+            return JSON.parse(dec.decode(pt));
+          }).catch(function () { return null; });
+        }).catch(function () { return null; });
+      }
     };
   }
   /*MP-END*/
@@ -599,7 +683,8 @@ html, body {
 
   function mpNote(t) { noteEl.textContent = t; }
   function mpTopic(code) { return 'jooxo-' + code; }
-  function mpLink(code) { return location.origin + location.pathname + '?r=' + code; }
+  var MKC = null, mpKeyB64 = '', byeBody = null;
+  function mpLink(code) { return location.origin + location.pathname + '?r=' + code + (mpKeyB64 ? '#k=' + mpKeyB64 : ''); }
   function newCode() {
     var a = 'abcdefghjkmnpqrstuvwxyz23456789', s = '';
     var buf = new Uint32Array(6);
@@ -609,30 +694,33 @@ html, body {
   }
 
   function mpSend(m) {
-    var body = JSON.stringify(Object.assign({ sid: SID }, m));
+    if (!MKC) return;
     var url = 'https://ntfy.sh/' + mpTopic(roomCode) + '?cache=no';
     var tries = 0;
-    function go() {
-      fetch(url, { method: 'POST', body: body }).then(function (r) {
-        if (r.status === 429 && tries < 4) { tries++; setTimeout(go, 5500); }        // السيرفر العام بيحدد عدد الرسائل، بنستنى ونعيد
-        else if (!r.ok) mpNote('السيرفر رفض الرسالة 😕 جرّب تاني');
-      }).catch(function () {
-        if (tries < 2) { tries++; setTimeout(go, 2000); }
-        else mpNote('النت قطع… اتأكد وجرّب تاني');
-      });
-    }
-    go();
+    MKC.encrypt(Object.assign({ sid: SID }, m)).then(function (body) {
+      function go() {
+        fetch(url, { method: 'POST', body: body }).then(function (r) {
+          if (r.status === 429 && tries < 4) { tries++; setTimeout(go, 5500); }
+          else if (!r.ok) mpNote('السيرفر رفض الرسالة 😕 جرّب تاني');
+        }).catch(function () {
+          if (tries < 2) { tries++; setTimeout(go, 2000); }
+          else mpNote('النت قطع… اتأكد وجرّب تاني');
+        });
+      }
+      go();
+    }).catch(function () { mpNote('مشكلة في تشفير الرسالة 😕 جرّب تحدّث الصفحة'); });
   }
 
   function mpListen() {
     if (!mpActive) return;
     try { mpWs = new WebSocket('wss://ntfy.sh/' + mpTopic(roomCode) + '/ws'); } catch (e) { return; }
     mpWs.onmessage = function (ev) {
-      var d = null, m = null;
+      var d = null;
       try { d = JSON.parse(ev.data); } catch (e) { return; }
       if (!d || d.event !== 'message' || !d.message) return;
-      try { m = JSON.parse(d.message); } catch (e) { return; }
-      if (peer) peer.receive(m);
+      var raw = String(d.message);
+      if (raw.indexOf('"sid":"' + SID + '"') >= 0) return;
+      MKC.decrypt(raw).then(function (m) { if (m && peer) peer.receive(m); });
     };
     mpWs.onopen = function () { if (!mpIsHost && peer && peer.state().started) peer.hello(); };
     mpWs.onclose = function () {
@@ -676,6 +764,45 @@ html, body {
     });
   }
 
+  var chatEl = document.getElementById('mpChat');
+  var chatLogEl = document.getElementById('mpChatLog');
+  var chatFormEl = document.getElementById('mpChatForm');
+  var chatInEl = document.getElementById('mpChatIn');
+  var CHAT_MAX = 120, chatQueue = [], chatBusy = false;
+
+  function mpChatBubble(text, mine) {
+    if (!chatLogEl) return;
+    var d = document.createElement('div');
+    d.className = 'mp-msg ' + (mine ? 'me' : 'them');
+    d.setAttribute('dir', 'auto');
+    d.textContent = text;
+    chatLogEl.appendChild(d);
+    while (chatLogEl.children.length > 40) chatLogEl.removeChild(chatLogEl.firstChild);
+    chatLogEl.scrollTop = chatLogEl.scrollHeight;
+  }
+
+  function mpChatDrain() {
+    if (chatBusy || !chatQueue.length) return;
+    if (!peer) { chatQueue.length = 0; return; }
+    chatBusy = true;
+    var t = chatQueue.shift();
+    try { peer.chat(t); } catch (e) {}
+    setTimeout(function () { chatBusy = false; mpChatDrain(); }, 900);
+  }
+
+  function mpChatSend() {
+    if (!mpActive || !peer || !chatInEl) return;
+    var t = String(chatInEl.value || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, CHAT_MAX);
+    if (!t) return;
+    if (chatQueue.length >= 5) { mpNote('استنى شوية… الرسايل بسرعة'); return; }
+    chatInEl.value = '';
+    mpChatBubble(t, true);
+    chatQueue.push(t);
+    mpChatDrain();
+  }
+
+  if (chatFormEl) chatFormEl.addEventListener('submit', function (e) { e.preventDefault(); mpChatSend(); });
+
   function mpRender(info) {
     var st = info.st, mine = info.me;
     board = st.b.slice();
@@ -694,6 +821,9 @@ html, body {
   }
 
   function mpOpen(code, host) {
+    if (!MKC) MKC = createCrypto('');
+    if (host) { mpKeyB64 = MKC.newKey(); byeBody = null; }
+    else if (!MKC.hasKey()) { panelEl.classList.add('open'); mpNote('اللينك ناقص مفتاح التشفير — اطلب من صاحبك يبعته تاني.'); return; }
     mpActive = true; mpIsHost = host; roomCode = code;
     inviteEl.style.display = host ? 'block' : 'none';
     startBtnEl.style.display = host ? 'block' : 'none';
@@ -703,8 +833,10 @@ html, body {
     codeEl.textContent = code.toUpperCase();
     linkEl.value = mpLink(code);
     mpNote(host ? 'ابعت اللينك لصاحبك، أول ما يفتحه هتبدأوا.' : 'بندخل الماتش…');
-    peer = createPeer({ sid: SID, isHost: host, send: mpSend, onChange: mpRender, onReact: mpFloat });
+    peer = createPeer({ sid: SID, isHost: host, send: mpSend, onChange: mpRender, onReact: mpFloat, onChat: function (t) { mpChatBubble(t, false); } });
+    MKC.encrypt({ sid: SID, k: 'bye' }).then(function (b) { byeBody = b; });
     if (reactsEl) reactsEl.classList.add('on');
+    if (chatEl) chatEl.classList.add('on');
     mpListen();
     mpRender({ me: peer.me, st: peer.state() });
     if (!host) {
@@ -725,6 +857,7 @@ html, body {
     if (mpWs) { try { mpWs.close(); } catch (e) {} mpWs = null; }
     peer = null; roomCode = '';
     if (reactsEl) reactsEl.classList.remove('on');
+    if (chatEl) { chatEl.classList.remove('on'); chatQueue.length = 0; chatBusy = false; if (chatLogEl) chatLogEl.textContent = ''; if (chatInEl) chatInEl.value = ''; }
     inviteEl.style.display = 'none';
     startBtnEl.style.display = 'block';
     startBtnEl.disabled = false;
@@ -749,13 +882,17 @@ html, body {
   };
 
   window.addEventListener('pagehide', function () {
-    if (mpActive && peer) { try { navigator.sendBeacon('https://ntfy.sh/' + mpTopic(roomCode) + '?cache=no', JSON.stringify({ sid: SID, k: 'bye' })); } catch (e) {} }
+    if (mpActive && byeBody) { try { navigator.sendBeacon('https://ntfy.sh/' + mpTopic(roomCode) + '?cache=no', byeBody); } catch (e) {} }
   });
 
   (function mpBoot() {
     var m = /[?&]r=([a-z0-9]{4,12})/i.exec(location.search || '');
-    if (m) mpOpen(m[1].toLowerCase(), false);
-    else if (location.hash === '#mp') panelEl.classList.add('open');
+    var k = /[#&]k=([A-Za-z0-9_-]{20,})/.exec(location.hash || '');
+    MKC = createCrypto(k ? k[1] : '');
+    if (m) {
+      if (!MKC.hasKey()) { panelEl.classList.add('open'); mpNote('اللينك ناقص مفتاح التشفير — اطلب من صاحبك يبعته تاني.'); return; }
+      mpOpen(m[1].toLowerCase(), false);
+    } else if (location.hash === '#mp') panelEl.classList.add('open');
   })();
   // ================= end multiplayer =================
 
